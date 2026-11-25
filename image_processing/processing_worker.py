@@ -2,6 +2,7 @@ import time
 import queue
 from image_processing import pipeline
 from image_processing import utility
+from trajectory import vectorization
 
 frame_queue = queue.Queue()
 
@@ -14,11 +15,16 @@ def background_processing_worker(image):
 
     # Define the sequence of pure functions from pipeline.py
     stages = [
+        # Best so far
         pipeline.grayscale,
         pipeline.gaussian_blur,
-        pipeline.sobel,
-        pipeline.otsu_threshold,
-        # pipeline.canny
+        pipeline.canny,
+        pipeline.morph_close
+
+        # pipeline.grayscale,
+        # pipeline.gaussian_blur,
+        # pipeline.adaptive_threshold,
+        # pipeline.morph_open
     ]
 
     current_image = image.copy()
@@ -35,3 +41,10 @@ def background_processing_worker(image):
 
         # 4. Pace the visualization so the user can watch each stage in TopRight
         time.sleep(1)
+
+    raw_contours = vectorization.extract_contours(current_image, min_points=5)
+    simplified_paths = vectorization.simplify_contours(raw_contours, epsilon=2.0, closed=True)
+
+    vector_preview = vectorization.render_vector_preview(current_image.shape, simplified_paths)
+    width, height, flat_float32_rgba = utility.format_to_dpg(vector_preview)
+    frame_queue.put((width, height, flat_float32_rgba))
