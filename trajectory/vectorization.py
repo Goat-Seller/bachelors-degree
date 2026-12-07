@@ -18,7 +18,7 @@ def extract_contours(image, min_points=5):
     valid_contours = [cnt for cnt in contours if len(cnt) >= min_points]
     return valid_contours
 
-def simplify_contours(contours, epsilon=50.0, closed=True):
+def simplify_contours(contours, epsilon=1.5, closed=True):
     """
     Applies the Ramer-Douglas-Peucker algorithm to reduce vertex count while preserving geometry.
     Returns a list of 2D NumPy arrays of shape (N, 2) containing (x, y) coordinates.

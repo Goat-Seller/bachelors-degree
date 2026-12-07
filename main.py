@@ -1,60 +1,79 @@
+import faulthandler
+faulthandler.enable()
+
 import dearpygui.dearpygui as dpg
-from gui import image_manager, layout_manager, app_controller
+from core.profile_manager import ProfileManager
+from gui.state import AppState
+from gui import font_manager, image_manager, layout_manager, app_controller
+from gui.tabs.image_tab import build_image_tab, build_image_drawer
+from gui.tabs.plotter_tab import build_plotter_tab, build_plotter_drawer
 
-VIEWPORT_WIDTH = 1200
-VIEWPORT_HEIGHT = 800
-
-dpg.create_context()
-
-# --- INITIALIZATION EXTERNAL MODULES ---
-image_manager.setup_image_system(resize_callback=layout_manager.resize_handler)
+VIEWPORT_WIDTH = 1440
+VIEWPORT_HEIGHT = 860
 
 
-# --- MAIN VIEW ---
-with dpg.window(tag="Main Window"):
-    with dpg.table(header_row=False, resizable=True, policy=dpg.mvTable_SizingStretchProp):
-        dpg.add_table_column()
-        dpg.add_table_column()
+def _placeholder_cb(sender=None, app_data=None, user_data=None) -> None:
+    pass
 
-        # --- TOP ROW ---
-        with dpg.table_row():
-            with dpg.child_window(tag="TopLeft"):
-                dpg.add_text("Original Image to Draw", color=(150, 255, 150))
-                dpg.add_separator()
-                dpg.add_button(label="Load Image", callback=lambda: dpg.show_item("FileDialog"))
-                
-            with dpg.child_window(tag="TopRight"):
-                dpg.add_text("Current Transformation Process", color=(150, 255, 255))
-                dpg.add_separator()
-                dpg.add_button(label="Start Image Processing", callback=app_controller.start_processing_callback)
 
-        # --- BOTTOM ROW ---
-        with dpg.table_row():
-            with dpg.child_window(tag="BottomLeft"):
-                dpg.add_text("Current Drawing Process", color=(255, 200, 150))
-                dpg.add_separator()
-                
-            with dpg.child_window(tag="BottomRight"):
-                dpg.add_text("Full G-code Output", color=(255, 150, 255))
-                dpg.add_separator()
-                dpg.add_input_text( 
-                    multiline=True, 
-                    default_value="G90 ; Absolute positioning\nG21 ; Set units to millimeters\nG00 X0 Y0 ; Move to origin\n...", 
-                    width=-1, 
-                    height=-1
-                )
+def main() -> None:
+    dpg.create_context()
+    font_manager.setup_fonts(font_size=16)
 
-# --- INITIALIZATION ---
-dpg.create_viewport(title='CNC Image to G-Code Generator', width=VIEWPORT_WIDTH, height=VIEWPORT_HEIGHT)
-dpg.set_viewport_resize_callback(layout_manager.resize_handler)
+    app_state = AppState()
+    layout_manager.set_app_state(app_state)
 
-dpg.setup_dearpygui()
-dpg.show_viewport()
-dpg.set_primary_window("Main Window", True)
+    profile_manager = ProfileManager(profiles_dir="profiles")
+    loaded_profiles = profile_manager.load_all()
+    if loaded_profiles:
+        app_state.active_profile = next(iter(loaded_profiles.values()))
 
-layout_manager.resize_handler(None, None, None)
+    plotter_callbacks = {
+        "on_profile_selected": _placeholder_cb,
+        "on_profile_save": _placeholder_cb,
+        "on_profile_delete": _placeholder_cb,
+        "on_generate_gcode": app_controller.start_processing_callback,
+        "on_export_gcode": _placeholder_cb,
+    }
 
-while dpg.is_dearpygui_running():
-    app_controller.app_start()
+    image_manager.setup_image_system(resize_callback=layout_manager.resize_handler)
 
-dpg.destroy_context()
+    # --- GŁÓWNE OKNO TŁA (50% / 50%) ---
+    with dpg.window(tag="Main Window", no_title_bar=True, no_resize=True, no_move=True):
+        with dpg.tab_bar(tag="MainTabBar", callback=layout_manager.on_tab_changed):
+            build_image_tab(state=app_state)
+            build_plotter_tab(state=app_state)
+
+    # --- MENU BOCZNE ---
+    build_image_drawer(
+        state=app_state,
+        on_load_image_cb=app_controller.open_file_dialog_callback,
+        on_param_change_cb=_placeholder_cb,
+    )
+    build_plotter_drawer(
+        state=app_state,
+        profile_manager=profile_manager,
+        callbacks=plotter_callbacks,
+    )
+
+    dpg.create_viewport(
+        title="CNC Plotter Trajectory Generator",
+        width=VIEWPORT_WIDTH,
+        height=VIEWPORT_HEIGHT,
+    )
+    dpg.set_viewport_resize_callback(layout_manager.resize_handler)
+
+    dpg.setup_dearpygui()
+    dpg.show_viewport()
+    dpg.set_primary_window("Main Window", True)
+    layout_manager.resize_handler(None, None, None)
+
+    while dpg.is_dearpygui_running():
+        app_controller.process_queues()
+        dpg.render_dearpygui_frame()
+
+    dpg.destroy_context()
+
+
+if __name__ == "__main__":
+    main()

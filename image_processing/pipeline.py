@@ -2,13 +2,6 @@ import cv2 as cv
 import numpy as np
 from image_processing import utility
 
-def resize_image(image, max_dim=800):
-    h, w = image.shape[:2]
-    if max(h, w) <= max_dim:
-        return image
-    scale = max_dim / max(h, w)
-    return cv.resize(image, (int(w * scale), int(h * scale)), interpolation=cv.INTER_AREA)
-
 def grayscale(image):
     return cv.cvtColor(image, cv.COLOR_BGR2GRAY) 
     
