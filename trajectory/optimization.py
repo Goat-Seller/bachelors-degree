@@ -20,6 +20,7 @@ def calculate_pen_up_distance(paths, start_pos=(0.0, 0.0)):
 
     return total_idle
 
+
 def knn(paths, start_pos=(0.0, 0.0)):
     """
     Orders polylines using a greedy Nearest Neighbor
@@ -72,6 +73,7 @@ def knn(paths, start_pos=(0.0, 0.0)):
         current_pos = chosen_path[-1]
 
     return ordered_paths
+
 
 def two_opt_refine(paths, start_pos=(0.0, 0.0), return_to_origin=False, max_passes=15):
     """
@@ -150,16 +152,44 @@ def two_opt_refine(paths, start_pos=(0.0, 0.0), return_to_origin=False, max_pass
 
     return refined_paths
 
-def optimize_trajectory(paths, start_pos=(0.0, 0.0), return_to_origin=False):
+
+def merge_adjacent_paths(paths, max_gap: float):
     """
-    Full two-phase TSP trajectory optimizer:
-    1. Nearest Neighbor construction with bidirectional endpoint reversal.
-    2. 2-Opt local search refinement.
+    Scala kolejne ścieżki, jeśli odległość między końcem poprzedniej a początkiem
+    następnej nie przekracza `max_gap` (np. fizycznej szerokości stalówki w mm).
     """
-    nn_paths = knn(paths, start_pos=start_pos)
-    optimized_paths = two_opt_refine(
-        nn_paths,
-        start_pos=start_pos,
-        return_to_origin=return_to_origin
-    )
-    return optimized_paths
+    if not paths or max_gap <= 0.0:
+        return [p.copy() for p in paths]
+
+    merged = [paths[0].copy()]
+    for next_path in paths[1:]:
+        if len(next_path) == 0:
+            continue
+        gap = float(np.linalg.norm(next_path[0] - merged[-1][-1]))
+        if gap <= max_gap:
+            merged[-1] = np.vstack([merged[-1], next_path])
+        else:
+            merged.append(next_path.copy())
+    return merged
+
+
+def optimize_trajectory(
+    paths,
+    start_pos=(0.0, 0.0),
+    return_to_origin=False,
+    use_two_opt: bool = True,
+):
+    """
+    Dwufazowy optymalizator trajektorii ATSP:
+    1. Konstrukcja trasy algorytmem Najbliższego Sąsiada z odwracaniem końców.
+    2. Opcjonalne przeszukiwanie lokalne 2-Opt (sterowane przez profil maszyny).
+    """
+    ordered_paths = knn(paths, start_pos=start_pos)
+    if use_two_opt:
+        ordered_paths = two_opt_refine(
+            ordered_paths,
+            start_pos=start_pos,
+            return_to_origin=return_to_origin,
+        )
+    return ordered_paths
+

@@ -1,0 +1,20 @@
+{
+    "name": "Custom",
+    "workspace_width_mm": 210.0,
+    "workspace_height_mm": 297.0,
+    "origin_mode": "center",
+    "margin_mm": 10.0,
+    "nib_width_mm": 0.4000000059604645,
+    "travel_feed_rate": 3000,
+    "draw_feed_rate": 1200,
+    "pen_mode": "servo",
+    "servo_up_cmd": "M5",
+    "servo_down_cmd": "M3 S90",
+    "pen_dwell_s": 0.15000000596046448,
+    "z_up_mm": 5.0,
+    "z_down_mm": 0.0,
+    "z_feed_rate": 600,
+    "use_two_opt": true,
+    "merge_micro_gaps": true,
+    "baudrate": 115200
+}

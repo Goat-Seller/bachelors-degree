@@ -123,7 +123,7 @@ def build_plotter_drawer(
             dpg.add_combo(
                 label="Punkt bazowy (0,0)",
                 tag="prof_origin_mode",
-                items=["center", "bottom_left"],
+                items=["center", "bottom_left", "bottom_right", "top_left", "top_right"],
                 default_value=prof.origin_mode,
                 width=130,
             )
@@ -231,4 +231,10 @@ def build_plotter_drawer(
                 label="Zapisz plik .gcode",
                 width=-1,
                 callback=callbacks["on_export_gcode"],
+            )
+            dpg.add_spacer(height=5)
+            dpg.add_button(
+                label="Przywróć domyślne",
+                width=-1,
+                callback=callbacks.get("on_reset_defaults"),
             )

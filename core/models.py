@@ -106,3 +106,41 @@ class PlotterProfile:
         valid_fields = cls.__dataclass_fields__.keys()
         filtered = {k: v for k, v in data.items() if k in valid_fields}
         return cls(**filtered)
+
+
+def resolve_origin_anchor(
+    origin_mode: str | tuple[float, float] | list[float],
+    width: float = 1.0,
+    height: float = 1.0,
+) -> tuple[float, float]:
+    """
+    Zwraca znormalizowany punkt bazowy (nx, ny) w układzie kartezjańskim [0.0..1.0],
+    gdzie (0.0, 0.0) to lewy dolny róg (bottom_left), a (1.0, 1.0) to prawy górny (top_right).
+    Obsługiwane formaty `origin_mode`:
+    - presety: 'center', 'bottom_left', 'bottom_right', 'top_left', 'top_right'
+    - krotka/lista znormalizowana: (0.25, 0.5)
+    - tekst znormalizowany: '0.25, 0.5'
+    - tekst w milimetrach: 'mm: 50, 100' (przeliczany względem width/height)
+    """
+    mode = origin_mode.strip().lower() if isinstance(origin_mode, str) else origin_mode
+    match mode:
+        case "center":
+            return (0.5, 0.5)
+        case "bottom_left":
+            return (0.0, 0.0)
+        case "bottom_right":
+            return (1.0, 0.0)
+        case "top_left":
+            return (0.0, 1.0)
+        case "top_right":
+            return (1.0, 1.0)
+        case (nx, ny):
+            return (float(nx), float(ny))
+        case str() as s if s.startswith("mm:") and "," in s:
+            x_str, y_str = s.removeprefix("mm:").split(",", maxsplit=1)
+            return (float(x_str) / max(1e-6, width), float(y_str) / max(1e-6, height))
+        case str() as s if "," in s:
+            x_str, y_str = s.split(",", maxsplit=1)
+            return (float(x_str), float(y_str))
+        case _:
+            return (0.5, 0.5)

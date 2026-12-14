@@ -1,7 +1,7 @@
 import cv2 as cv
 import numpy as np
 from image_processing import utility
-
+from core.models import ImageProcessingConfig
 def grayscale(image):
     return cv.cvtColor(image, cv.COLOR_BGR2GRAY) 
     
@@ -73,3 +73,62 @@ def process_image_pipeline(image):
     
     # Zwracamy wymiary oraz spłaszczoną tablicę 1D
     return width, height, normalized_data.ravel()
+
+def run_configured_pipeline(image: np.ndarray, config: ImageProcessingConfig, on_stage_cb=None) -> np.ndarray:
+    """Wykonuje potok OpenCV (Gray -> Blur -> Edge/Thresh -> Morph) zgodnie z ImageProcessingConfig."""
+    if image is None or image.size == 0:
+        raise ValueError("Wejściowa macierz obrazu jest pusta.")
+
+    gray = grayscale(image)
+    if on_stage_cb:
+        on_stage_cb(gray)
+
+    # 1. Filtracja wstępna
+    if config.blur_method == "gaussian":
+        k = config.gaussian_kernel
+        blurred = cv.GaussianBlur(gray, (k, k), 0)
+    elif config.blur_method == "bilateral":
+        blurred = cv.bilateralFilter(
+            gray,
+            d=config.bilateral_d,
+            sigmaColor=config.bilateral_sigma_color,
+            sigmaSpace=config.bilateral_sigma_space,
+        )
+    else:
+        blurred = gray
+
+    if on_stage_cb and config.blur_method != "none":
+        on_stage_cb(blurred)
+
+    # 2. Detekcja krawędzi / binaryzacja
+    if config.edge_method == "auto_canny":
+        v = np.median(blurred)
+        lower = int(max(0, (1.0 - config.auto_canny_sigma) * v))
+        upper = int(min(255, (1.0 + config.auto_canny_sigma) * v))
+        edges = cv.Canny(blurred, lower, upper)
+    elif config.edge_method == "canny":
+        edges = cv.Canny(blurred, config.canny_low, config.canny_high)
+    elif config.edge_method == "adaptive_thresh":
+        edges = cv.adaptiveThreshold(
+            blurred,
+            255,
+            cv.ADAPTIVE_THRESH_GAUSSIAN_C,
+            cv.THRESH_BINARY_INV,
+            blockSize=config.adaptive_block_size,
+            C=config.adaptive_c,
+        )
+    else:  # "otsu"
+        edges = otsu_threshold(blurred)
+
+    if on_stage_cb:
+        on_stage_cb(edges)
+
+    # 3. Zamykanie morfologiczne
+    if config.use_morph_close:
+        mk = config.morph_kernel_size
+        kernel = cv.getStructuringElement(cv.MORPH_ELLIPSE, (mk, mk))
+        edges = cv.morphologyEx(edges, cv.MORPH_CLOSE, kernel)
+        if on_stage_cb:
+            on_stage_cb(edges)
+
+    return edges

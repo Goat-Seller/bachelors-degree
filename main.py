@@ -22,21 +22,25 @@ def main() -> None:
 
     app_state = AppState()
     layout_manager.set_app_state(app_state)
+    app_controller.set_app_state(app_state)
 
     profile_manager = ProfileManager(profiles_dir="profiles")
+    app_controller.set_profile_manager(profile_manager)
     loaded_profiles = profile_manager.load_all()
     if loaded_profiles:
         app_state.active_profile = next(iter(loaded_profiles.values()))
 
     plotter_callbacks = {
-        "on_profile_selected": _placeholder_cb,
-        "on_profile_save": _placeholder_cb,
-        "on_profile_delete": _placeholder_cb,
+        "on_profile_selected": app_controller.on_profile_selected_callback,
+        "on_profile_save": app_controller.on_profile_save_callback,
+        "on_profile_delete": app_controller.on_profile_delete_callback,
         "on_generate_gcode": app_controller.start_processing_callback,
-        "on_export_gcode": _placeholder_cb,
+        "on_export_gcode": app_controller.open_export_gcode_dialog_callback,
+        "on_reset_defaults": app_controller.reset_plotter_profile_callback,
     }
 
     image_manager.setup_image_system(resize_callback=layout_manager.resize_handler)
+    app_controller.setup_export_dialog()
 
     # --- GŁÓWNE OKNO TŁA (50% / 50%) ---
     with dpg.window(tag="Main Window", no_title_bar=True, no_resize=True, no_move=True):
@@ -48,7 +52,9 @@ def main() -> None:
     build_image_drawer(
         state=app_state,
         on_load_image_cb=app_controller.open_file_dialog_callback,
-        on_param_change_cb=_placeholder_cb,
+        on_param_change_cb=app_controller.on_image_param_changed,
+        on_run_preview_cb=app_controller.trigger_image_preview_callback,
+        on_reset_defaults_cb=app_controller.reset_image_config_callback,
     )
     build_plotter_drawer(
         state=app_state,
@@ -69,10 +75,11 @@ def main() -> None:
     layout_manager.resize_handler(None, None, None)
 
     while dpg.is_dearpygui_running():
+        app_controller.process_debounced_image_update()
         app_controller.process_queues()
         dpg.render_dearpygui_frame()
 
-    dpg.destroy_context()
+    dpg.destroy_context
 
 
 if __name__ == "__main__":

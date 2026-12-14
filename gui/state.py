@@ -1,4 +1,5 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
+import dearpygui.dearpygui as dpg
 import threading
 from core.models import ImageProcessingConfig, PlotterProfile
 
@@ -17,4 +18,4 @@ class AppState:
     image_dirty: bool = False
     last_param_change_ts: float = 0.0
     # Wątek przetwarzania obrazu w tle
-    active_worker: threading.Thread | None = None
+    active_worker: threading.Thread | None = None   

@@ -28,7 +28,7 @@ def build_image_tab(state: AppState) -> None:
                 dpg.add_separator()
 
 
-def build_image_drawer(state: AppState, on_load_image_cb, on_param_change_cb) -> None:
+def build_image_drawer(state: AppState, on_load_image_cb, on_param_change_cb, on_run_preview_cb=None, on_reset_defaults_cb=None) -> None:
     """Tworzy pływającą nakładkę menu parametrów obrazu (nie ściska okien pod spodem)."""
     cfg = state.image_config
 
@@ -44,9 +44,9 @@ def build_image_drawer(state: AppState, on_load_image_cb, on_param_change_cb) ->
         show=state.image_sidebar_open,
     ):
         with dpg.group(horizontal=True):
-            dpg.add_text("POTOK WIZYJNY (OPENCV)", color=(150, 255, 255))
+            dpg.add_text("POTOK WIZYJNY", color=(150, 255, 255))
             dpg.add_button(
-                label="✕",
+                label="X",
                 width=26,
                 height=22,
                 pos=(layout_manager.DRAWER_WIDTH - 36, 8),
@@ -60,6 +60,12 @@ def build_image_drawer(state: AppState, on_load_image_cb, on_param_change_cb) ->
             width=-1,
             callback=on_load_image_cb,
         )
+        if on_run_preview_cb is not None:
+            dpg.add_button(
+                label="Przetwórz obraz",
+                width=-1,
+                callback=on_run_preview_cb,
+            )
         dpg.add_text("Rozdzielczość: brak pliku", tag="ImageResolutionText", color=(180, 180, 180))
         dpg.add_spacer(height=5)
 
@@ -181,4 +187,12 @@ def build_image_drawer(state: AppState, on_load_image_cb, on_param_change_cb) ->
                 items=["final_vectors", "binary_mask", "step_animation"],
                 default_value=cfg.preview_mode,
                 callback=on_param_change_cb,
+            )
+        if on_reset_defaults_cb is not None:
+            dpg.add_spacer(height=8)
+            dpg.add_separator()
+            dpg.add_button(
+                label="Przywróć domyślne",
+                width=-1,
+                callback=on_reset_defaults_cb,
             )

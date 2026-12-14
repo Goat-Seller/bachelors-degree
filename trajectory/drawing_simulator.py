@@ -3,11 +3,12 @@ import queue
 import cv2 as cv
 import numpy as np
 from image_processing import utility
+from core.models import resolve_origin_anchor
 
 simulation_queue = queue.Queue()
 
 
-def simulate_drawing_worker(ordered_px_paths, image_shape, fps=30):
+def simulate_drawing_worker(ordered_px_paths, image_shape, fps=30, origin_mode: str = "center"):
     """
     Progressively renders ordered pen-up (G0) and pen-down (G1) paths onto a BGR
     canvas and pushes normalized RGBA frames into `simulation_queue` for BottomLeft.
@@ -17,10 +18,15 @@ def simulate_drawing_worker(ordered_px_paths, image_shape, fps=30):
 
     h, w = image_shape[:2]
     # Persistent canvas accumulating all completed G0 and G1 segments
+
     canvas = np.zeros((h, w, 3), dtype=np.uint8)
 
-    # Start virtual pen at the center of the image (matching (0.0, 0.0) plotter origin)
-    current_pt = (int(w / 2), int(h / 2))
+    # Start virtual pen at the center of the image (matching starting point of the plotter origin)
+    nx, ny = resolve_origin_anchor(origin_mode, width=float(w), height=float(h))
+    # W OpenCV oś Y jest skierowana w dół (ny=0 -> dół obrazu h-1, ny=1 -> góra obrazu 0)
+    start_x = int(round(nx * max(0, w - 1)))
+    start_y = int(round((1.0 - ny) * max(0, h - 1)))
+    current_pt = (start_x, start_y)
 
     total_strokes = len(ordered_px_paths)
     # Batch strokes so complex images animate in ~2.5 seconds regardless of stroke count
