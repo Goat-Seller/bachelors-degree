@@ -1,7 +1,7 @@
 {
     "name": "Custom",
-    "workspace_width_mm": 210.0,
-    "workspace_height_mm": 297.0,
+    "workspace_width_mm": 297.0,
+    "workspace_height_mm": 210.0,
     "origin_mode": "center",
     "margin_mm": 10.0,
     "nib_width_mm": 0.4000000059604645,

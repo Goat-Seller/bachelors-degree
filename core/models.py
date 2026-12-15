@@ -83,8 +83,12 @@ class PlotterProfile:
     use_two_opt: bool = True
     merge_micro_gaps: bool = True
 
-    # 5. Komunikacja szeregowa (domyślna dla profilu)
-    baudrate: int = 115200
+    # --- Komunikacja sprzętowa ---
+    comm_interface: str = "wifi"         # "usb", "bluetooth", "wifi"
+    serial_port: str = ""               # np. "COM3" lub "/dev/ttyUSB0"
+    baud_rate: int = 115200             # 115200 dla GRBL 1.1+, 9600 dla GRBL 0.9
+    wifi_host: str = "192.168.4.1"      # Adres IP sterownika (np. ESP32 / FluidNC)
+    wifi_port: int = 23                 # Port gniazda TCP (domyślnie Telnet 23 lub 8888)
 
     def __post_init__(self) -> None:
         self.name = self.name.strip() or "Bez nazwy"

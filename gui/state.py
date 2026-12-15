@@ -18,4 +18,7 @@ class AppState:
     image_dirty: bool = False
     last_param_change_ts: float = 0.0
     # Wątek przetwarzania obrazu w tle
-    active_worker: threading.Thread | None = None   
+    active_worker: threading.Thread | None = None 
+
+    hardware_worker: threading.Thread | None = None
+    hardware_stop_event: threading.Event = field(default_factory=threading.Event)

@@ -66,7 +66,7 @@ def background_processing_worker(
         optimized_px_paths,
         current_image.shape,
         fps=30,
-        origin_mode=prof.origin_mode,
+        profile=prof,
     )
 
 def _push_frame(gray_image) -> None:

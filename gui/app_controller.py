@@ -8,6 +8,8 @@ import dearpygui.dearpygui as dpg
 from core.models import ImageProcessingConfig, PlotterProfile
 from core.profile_manager import ProfileManager
 from gui import image_manager, utility
+from hardware import communication_worker
+from hardware.transports import list_available_serial_ports
 from image_processing import processing_worker
 from trajectory import drawing_simulator
 
@@ -101,6 +103,7 @@ def on_profile_selected_callback(sender=None, app_data=None, user_data=None) -> 
         return
     _app_state.active_profile = profile
     utility.apply_model_to_ui(profile, "prof_")
+    update_comm_fields_visibility(_app_state.active_profile.comm_interface)
 
 
 def on_profile_save_callback(sender=None, app_data=None, user_data=None) -> None:
@@ -200,6 +203,21 @@ def process_queues() -> None:
                 dpg.set_value("GCodeOutput", gcode_text)
         except queue.Empty:
             break
+    while not communication_worker.telemetry_queue.empty():
+        try:
+            sent, total, status_msg, is_running = communication_worker.telemetry_queue.get_nowait()
+            progress = (sent / total) if total > 0 else 0.0
+            if dpg.does_item_exist("HardwareProgressBar"):
+                dpg.set_value("HardwareProgressBar", progress)
+                dpg.configure_item("HardwareProgressBar", overlay=f"{progress * 100.0:.0f}%")
+            if dpg.does_item_exist("HardwareStatusText"):
+                dpg.set_value("HardwareStatusText", f"Status: {status_msg}")
+            if dpg.does_item_exist("BtnSendGCode"):
+                dpg.configure_item("BtnSendGCode", enabled=not is_running)
+            if dpg.does_item_exist("BtnStopGCode"):
+                dpg.configure_item("BtnStopGCode", enabled=is_running)
+        except queue.Empty:
+            break   
 
 
 def open_file_dialog_callback(sender=None, app_data=None, user_data=None) -> None:
@@ -239,3 +257,70 @@ def start_processing_callback(sender=None, app_data=None, user_data=None) -> Non
     )
     active_worker_thread.start()
 
+# --- KOMUNIKACJA ZE SPRZĘTEM PLOTERA ---
+
+def update_comm_fields_visibility(interface: str) -> None:
+    """Przełącza widoczność kontrolek Serial (USB/BT) oraz TCP (Wi-Fi) w Zakładce 2."""
+    is_wifi = (interface or "").strip().lower() == "wifi"
+    if dpg.does_item_exist("PlotterSerialGroup"):
+        dpg.configure_item("PlotterSerialGroup", show=not is_wifi)
+    if dpg.does_item_exist("PlotterWifiGroup"):
+        dpg.configure_item("PlotterWifiGroup", show=is_wifi)
+
+
+def on_comm_interface_changed_callback(sender=None, app_data=None, user_data=None) -> None:
+    selected = app_data or (dpg.get_value("prof_comm_interface") if dpg.does_item_exist("prof_comm_interface") else "usb")
+    if _app_state is not None:
+        _app_state.active_profile.comm_interface = selected
+    update_comm_fields_visibility(selected)
+
+
+def on_refresh_ports_callback(sender=None, app_data=None, user_data=None) -> None:
+    ports = list_available_serial_ports()
+    if dpg.does_item_exist("prof_serial_port"):
+        current = dpg.get_value("prof_serial_port")
+        dpg.configure_item("prof_serial_port", items=ports)
+        if current not in ports:
+            dpg.set_value("prof_serial_port", ports[0] if ports else "")
+
+
+def send_gcode_to_plotter_callback(sender=None, app_data=None, user_data=None) -> None:
+    """Uruchamia wątek wysyłający wygenerowany G-code do fizycznego plotera."""
+    if _app_state is None or not dpg.does_item_exist("GCodeOutput"):
+        return
+
+    if _app_state.hardware_worker is not None and _app_state.hardware_worker.is_alive():
+        print("[INFO] Transmisja G-code do plotera jest już w toku.")
+        return
+
+    gcode_text = dpg.get_value("GCodeOutput").strip()
+    if not gcode_text or gcode_text.startswith("; Wczytaj obraz"):
+        if dpg.does_item_exist("HardwareStatusText"):
+            dpg.set_value("HardwareStatusText", "Status: Najpierw wygeneruj G-code!")
+        return
+
+    utility.sync_model_from_ui(_app_state.active_profile, "prof_")
+    # Rzutowanie baud_rate na int na wypadek zwrotu str z dpg.add_combo
+    _app_state.active_profile.baud_rate = int(_app_state.active_profile.baud_rate)
+    prof_snapshot = copy.deepcopy(_app_state.active_profile)
+
+    utility.clear_queue(communication_worker.telemetry_queue)
+    _app_state.hardware_stop_event.clear()
+
+    if dpg.does_item_exist("BtnSendGCode"):
+        dpg.configure_item("BtnSendGCode", enabled=False)
+    if dpg.does_item_exist("BtnStopGCode"):
+        dpg.configure_item("BtnStopGCode", enabled=True)
+
+    _app_state.hardware_worker = threading.Thread(
+        target=communication_worker.stream_gcode_worker,
+        args=(gcode_text, prof_snapshot, _app_state.hardware_stop_event),
+        daemon=True,
+    )
+    _app_state.hardware_worker.start()
+
+
+def stop_plotter_transmission_callback(sender=None, app_data=None, user_data=None) -> None:
+    """Aktywuje flagę awaryjnego zatrzymania transmisji."""
+    if _app_state is not None:
+        _app_state.hardware_stop_event.set()

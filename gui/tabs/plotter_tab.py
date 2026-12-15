@@ -2,6 +2,7 @@ import dearpygui.dearpygui as dpg
 from gui.state import AppState
 from gui import layout_manager
 from core.profile_manager import ProfileManager
+from hardware.transports import list_available_serial_ports
 
 
 def build_plotter_tab(state: AppState) -> None:
@@ -238,3 +239,86 @@ def build_plotter_drawer(
                 width=-1,
                 callback=callbacks.get("on_reset_defaults"),
             )
+        with dpg.collapsing_header(label="5. Komunikacja sprzętowa", default_open=True):
+            is_wifi = prof.comm_interface == "wifi"
+            detected_ports = list_available_serial_ports()
+            default_port = prof.serial_port if prof.serial_port in detected_ports else (detected_ports[0] if detected_ports else "")
+
+            dpg.add_combo(
+                label="Interfejs",
+                tag="prof_comm_interface",
+                items=["usb", "bluetooth", "wifi"],
+                default_value=prof.comm_interface,
+                width=130,
+                callback=callbacks.get("on_comm_interface_changed"),
+            )
+
+            # Parametry dla USB oraz Bluetooth Classic (SPP)
+            with dpg.group(tag="PlotterSerialGroup", show=not is_wifi):
+                with dpg.group(horizontal=True):
+                    dpg.add_combo(
+                        label="Port",
+                        tag="prof_serial_port",
+                        items=detected_ports,
+                        default_value=default_port,
+                        width=100,
+                    )
+                    dpg.add_button(
+                        label="Odśwież",
+                        width=65,
+                        callback=callbacks.get("on_refresh_ports"),
+                    )
+                dpg.add_combo(
+                    label="Baud rate",
+                    tag="prof_baud_rate",
+                    items=["9600", "19200", "38400", "57600", "115200", "250000"],
+                    default_value=str(prof.baud_rate),
+                    width=130,
+                )
+
+            # Parametry dla Wi-Fi (TCP/IP)
+            with dpg.group(tag="PlotterWifiGroup", show=is_wifi):
+                dpg.add_input_text(
+                    label="Adres IP",
+                    tag="prof_wifi_host",
+                    default_value=prof.wifi_host,
+                    width=130,
+                )
+                dpg.add_input_int(
+                    label="Port TCP",
+                    tag="prof_wifi_port",
+                    default_value=prof.wifi_port,
+                    min_value=1,
+                    max_value=65535,
+                    step=0,
+                    width=130,
+                )
+
+            dpg.add_spacer(height=6)
+            dpg.add_progress_bar(
+                tag="HardwareProgressBar",
+                default_value=0.0,
+                width=-1,
+                overlay="0%",
+            )
+            dpg.add_text(
+                "Status: Gotowy do połączenia",
+                tag="HardwareStatusText",
+                wrap=290,
+                color=(180, 200, 220),
+            )
+            dpg.add_spacer(height=4)
+            with dpg.group(horizontal=True):
+                dpg.add_button(
+                    label="Wyślij G-code",
+                    tag="BtnSendGCode",
+                    width=195,
+                    callback=callbacks.get("on_send_gcode"),
+                )
+                dpg.add_button(
+                    label="STOP",
+                    tag="BtnStopGCode",
+                    width=105,
+                    enabled=False,
+                    callback=callbacks.get("on_stop_gcode"),
+                )
