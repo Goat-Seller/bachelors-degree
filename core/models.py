@@ -83,12 +83,14 @@ class PlotterProfile:
     use_two_opt: bool = True
     merge_micro_gaps: bool = True
 
-    # --- Komunikacja sprzętowa ---
-    comm_interface: str = "wifi"         # "usb", "bluetooth", "wifi"
+    # 5. Komunikacja sprzętowa (Zakładka 2)
+    comm_interface: str = "wifi"        # "usb", "bluetooth", "wifi"
     serial_port: str = ""               # np. "COM3" lub "/dev/ttyUSB0"
-    baud_rate: int = 115200             # 115200 dla GRBL 1.1+, 9600 dla GRBL 0.9
-    wifi_host: str = "192.168.4.1"      # Adres IP sterownika (np. ESP32 / FluidNC)
-    wifi_port: int = 23                 # Port gniazda TCP (domyślnie Telnet 23 lub 8888)
+    baud_rate: int = 115200             # Zgodne z DEBUG_BAUD_RATE = 115200 w ESP32
+    wifi_host: str = "192.168.1.100"    # Adres IP wypisywany przez NetworkManager
+    wifi_port: int = 5000               # Stały TCP_PORT = 5000 w CommunicationManager.cpp
+    start_command: str = "GCODE_RUN"
+    auto_start_after_upload: bool = True
 
     def __post_init__(self) -> None:
         self.name = self.name.strip() or "Bez nazwy"
@@ -100,6 +102,9 @@ class PlotterProfile:
         self.travel_feed_rate = max(60, int(self.travel_feed_rate))
         self.draw_feed_rate = max(60, int(self.draw_feed_rate))
         self.pen_dwell_s = max(0.0, float(self.pen_dwell_s))
+        self.comm_interface = (self.comm_interface or "wifi").strip().lower()
+        self.baud_rate = int(self.baud_rate)
+        self.wifi_port = max(1, min(65535, int(self.wifi_port)))
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
