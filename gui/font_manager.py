@@ -4,7 +4,8 @@ import dearpygui.dearpygui as dpg
 from core.paths import get_resource_path, to_ascii_safe_path
 
 RELATIVE_FONTS = (
-    "assets/fonts/Inter-Regular.ttf",
+    "assets/fonts/Oswald-VariableFont_wght.ttf",
+    "assets/fonts/NotoSansSymbols2-Regular.ttf",
     "assets/fonts/DejaVuSans.ttf",
 )
 SYSTEM_FONTS = (

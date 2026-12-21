@@ -24,7 +24,7 @@ def _placeholder_cb(sender=None, app_data=None, user_data=None) -> None:
 
 def main() -> None:
     dpg.create_context()
-    font_manager.setup_fonts(font_size=16)
+    font_manager.setup_fonts(font_size=20)
 
     app_state = AppState()
     layout_manager.set_app_state(app_state)

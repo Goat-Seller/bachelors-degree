@@ -11,7 +11,7 @@ def build_image_tab(state: AppState) -> None:
             with dpg.child_window(tag="OriginalImagePanel", border=True):
                 with dpg.group(horizontal=True):
                     btn = dpg.add_button(
-                        label="≡",
+                        label="=",
                         width=30,
                         height=24,
                         callback=layout_manager.toggle_drawer,
