@@ -18,7 +18,10 @@ def apply_model_to_ui(model_obj, prefix: str) -> None:
     for f in fields(model_obj):
         tag = f"{prefix}{f.name}"
         if dpg.does_item_exist(tag):
-            dpg.set_value(tag, getattr(model_obj, f.name))
+            value = getattr(model_obj, f.name)
+            if isinstance(dpg.get_value(tag), str) and not isinstance(value, str):
+                value = str(value)
+            dpg.set_value(tag, value)
 
 
 def reset_model_in_ui(state_obj, attr_name: str, default_instance, prefix: str) -> None:

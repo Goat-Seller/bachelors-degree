@@ -94,13 +94,12 @@ def _on_image_selected(sender, app_data, user_data):
     if not file_path:
         return
 
-    image_data = dpg.load_image(file_path)
     cv_image = utility.load_cv(file_path)
-    if image_data is None or cv_image is None:
-        print(f"ERROR: Failed to load file {file_path}")
+    if cv_image is None:
+        print(f"[BŁĄD] Nie udało się wczytać pliku: {file_path}")
         return
 
-    width, height, _, data = image_data
+    width, height, data = utility.cv_bgr_to_dpg_rgba(cv_image)
 
     _image_state["cv_image"] = cv_image
     _image_state["width"] = width

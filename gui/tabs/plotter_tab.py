@@ -243,9 +243,19 @@ def build_plotter_drawer(
             is_wifi = prof.comm_interface == "wifi"
             detected_ports = list_available_serial_ports()
             default_port = prof.serial_port if prof.serial_port in detected_ports else (detected_ports[0] if detected_ports else "")
+            is_buffer = prof.tx_mode == "buffer"
 
             dpg.add_combo(
-                label="Interfejs",
+                label="Tryb transmisji",
+                tag="prof_tx_mode",
+                items=["buffer", "stream"],
+                default_value=prof.tx_mode,
+                width=130,
+                callback=callbacks.get("on_tx_mode_changed"),
+            )
+
+            dpg.add_combo(
+                label="Medium",
                 tag="prof_comm_interface",
                 items=["usb", "bluetooth", "wifi"],
                 default_value=prof.comm_interface,
@@ -253,7 +263,6 @@ def build_plotter_drawer(
                 callback=callbacks.get("on_comm_interface_changed"),
             )
 
-            # Parametry dla USB oraz Bluetooth Classic (SPP)
             with dpg.group(tag="PlotterSerialGroup", show=not is_wifi):
                 with dpg.group(horizontal=True):
                     dpg.add_combo(
@@ -261,7 +270,7 @@ def build_plotter_drawer(
                         tag="prof_serial_port",
                         items=detected_ports,
                         default_value=default_port,
-                        width=100,
+                        width=95,
                     )
                     dpg.add_button(
                         label="Odśwież",
@@ -276,7 +285,6 @@ def build_plotter_drawer(
                     width=130,
                 )
 
-            # Parametry dla Wi-Fi (TCP/IP)
             with dpg.group(tag="PlotterWifiGroup", show=is_wifi):
                 dpg.add_input_text(
                     label="Adres IP",
@@ -294,7 +302,20 @@ def build_plotter_drawer(
                     width=130,
                 )
 
-            dpg.add_spacer(height=6)
+            with dpg.group(tag="PlotterBufferGroup", show=is_buffer):
+                    dpg.add_checkbox(
+                        label="Uruchom po wgraniu",
+                        tag="prof_auto_start_after_upload",
+                        default_value=prof.auto_start_after_upload,
+                    )
+                    dpg.add_input_text(
+                        label="Komenda startu",
+                        tag="prof_start_command",
+                        default_value=prof.start_command,
+                        width=130,
+                    )
+
+            dpg.add_spacer(height=5)
             dpg.add_progress_bar(
                 tag="HardwareProgressBar",
                 default_value=0.0,
@@ -302,7 +323,7 @@ def build_plotter_drawer(
                 overlay="0%",
             )
             dpg.add_text(
-                "Status: Gotowy do połączenia",
+                "Status: Gotowy",
                 tag="HardwareStatusText",
                 wrap=290,
                 color=(180, 200, 220),
@@ -319,6 +340,5 @@ def build_plotter_drawer(
                     label="STOP",
                     tag="BtnStopGCode",
                     width=105,
-                    enabled=False,
                     callback=callbacks.get("on_stop_gcode"),
                 )
