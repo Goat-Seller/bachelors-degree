@@ -1,8 +1,11 @@
-import faulthandler
-faulthandler.enable()
+from core.runtime import configure_runtime_streams
+
+configure_runtime_streams()
+
 
 import dearpygui.dearpygui as dpg
 from core.profile_manager import ProfileManager
+from core.paths import get_user_data_dir
 from gui.state import AppState
 from gui import font_manager, image_manager, layout_manager, app_controller
 from gui.tabs.image_tab import build_image_tab, build_image_drawer
@@ -10,6 +13,9 @@ from gui.tabs.plotter_tab import build_plotter_tab, build_plotter_drawer
 
 VIEWPORT_WIDTH = 1440
 VIEWPORT_HEIGHT = 860
+
+profiles_dir = get_user_data_dir("profiles")
+profile_manager = ProfileManager(profiles_dir=profiles_dir)
 
 
 def _placeholder_cb(sender=None, app_data=None, user_data=None) -> None:
@@ -24,7 +30,7 @@ def main() -> None:
     layout_manager.set_app_state(app_state)
     app_controller.set_app_state(app_state)
 
-    profile_manager = ProfileManager(profiles_dir="profiles")
+    profile_manager = ProfileManager(profiles_dir=get_user_data_dir("profiles"))
     app_controller.set_profile_manager(profile_manager)
     loaded_profiles = profile_manager.load_all()
     if loaded_profiles:

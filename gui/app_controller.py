@@ -110,10 +110,19 @@ def on_profile_save_callback(sender=None, app_data=None, user_data=None) -> None
     if _app_state is None or _profile_manager is None:
         return
     utility.sync_model_from_ui(_app_state.active_profile, "prof_")
-    saved_path = _profile_manager.save_profile(_app_state.active_profile)
+    if not _app_state.active_profile.name.strip():
+        _report_status("Nazwa profilu nie może być pusta.", is_error=True)
+        return
+
+    try:
+        saved_path = _profile_manager.save_profile(_app_state.active_profile)
+    except (OSError, ValueError) as exc:
+        _report_status(f"Błąd zapisu profilu '{_app_state.active_profile.name}': {exc}", is_error=True)
+        return
+
     utility.update_combo_items("prof_selector", _profile_manager.list_profiles(), _app_state.active_profile.name)
     utility.apply_model_to_ui(_app_state.active_profile, "prof_")
-    print(f"[INFO] Zapisano profil '{_app_state.active_profile.name}' -> {saved_path}")
+    _report_status(f"Zapisano profil '{_app_state.active_profile.name}' -> {saved_path}")
 
 def on_profile_delete_callback(sender=None, app_data=None, user_data=None) -> None:
     if _app_state is None or _profile_manager is None:
@@ -138,19 +147,43 @@ def reset_plotter_profile_callback(sender=None, app_data=None, user_data=None) -
     utility.reset_model_in_ui(_app_state, "active_profile", PlotterProfile(name=current_name), "prof_")
     update_comm_fields_visibility(_app_state.active_profile.comm_interface) 
 
+def _report_status(message: str, is_error: bool = False) -> None:
+    """Zapisuje komunikat do konsoli/crash.log i aktualizuje HardwareStatusText w Zakładce 2."""
+    prefix = "[BŁĄD]" if is_error else "[INFO]"
+    print(f"{prefix} {message}")
+    if dpg.does_item_exist("HardwareStatusText"):
+        dpg.set_value("HardwareStatusText", f"Status: {message}")
+
+
 def _on_export_gcode_selected(sender, app_data, user_data) -> None:
-    raw_path = app_data.get("file_path_name")
-    if not raw_path or not dpg.does_item_exist("GCodeOutput"):
+    """Zapisuje zawartość GCodeOutput w UTF-8 (końce linii LF) z obsługą błędów ścieżki."""
+    if not isinstance(app_data, dict) or not dpg.does_item_exist("GCodeOutput"):
+        return
+
+    raw_path = (app_data.get("file_path_name") or "").strip()
+    if not raw_path:
+        _report_status("Nie wskazano ścieżki zapisu pliku G-code.", is_error=True)
         return
 
     gcode_text = dpg.get_value("GCodeOutput")
     out_path = Path(raw_path)
-    if out_path.suffix.lower() != ".gcode":
-        out_path = out_path.with_suffix(".gcode")
 
-    out_path.write_text(gcode_text, encoding="utf-8")
-    print(f"[INFO] Wyeksportowano G-code do pliku: {out_path}")
+    try:
+        if out_path.is_dir():
+            _report_status(f"Wskazana ścieżka jest katalogiem: {out_path}", is_error=True)
+            return
 
+        # with_name zachowuje kropki w nazwie pliku (np. 'rysunek.v1.2' -> 'rysunek.v1.2.gcode')
+        if out_path.suffix.lower() != ".gcode":
+            out_path = out_path.with_name(f"{out_path.name}.gcode")
+
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(gcode_text, encoding="utf-8", newline="\n")
+    except (OSError, ValueError) as exc:
+        _report_status(f"Nie udało się zapisać pliku '{out_path.name}': {exc}", is_error=True)
+        return
+
+    _report_status(f"Wyeksportowano G-code do: {out_path}")
 
 def setup_export_dialog() -> None:
     if dpg.does_item_exist("ExportGCodeDialog"):
