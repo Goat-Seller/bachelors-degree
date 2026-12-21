@@ -274,13 +274,16 @@ def _snapshot_active_profile() -> PlotterProfile:
     return copy.deepcopy(_app_state.active_profile)
 
 
-def update_comm_fields_visibility(interface: str) -> None:
-    """Przełącza widoczność kontrolek Serial (USB/BT) oraz TCP (Wi-Fi) w Zakładce 2."""
+def update_comm_fields_visibility(interface: str, tx_mode: str) -> None:
+    """Przełącza widoczność pól Serial/Wi-Fi oraz opcji specyficznych dla trybu buffer."""
     is_wifi = (interface or "").strip().lower() == "wifi"
+    is_buffer = (tx_mode or "buffer").strip().lower() == "buffer"
     if dpg.does_item_exist("PlotterSerialGroup"):
         dpg.configure_item("PlotterSerialGroup", show=not is_wifi)
     if dpg.does_item_exist("PlotterWifiGroup"):
         dpg.configure_item("PlotterWifiGroup", show=is_wifi)
+    if dpg.does_item_exist("PlotterBufferGroup"):
+        dpg.configure_item("PlotterBufferGroup", show=is_buffer)
 
 
 def on_comm_interface_changed_callback(sender=None, app_data=None, user_data=None) -> None:
@@ -295,6 +298,18 @@ def on_comm_interface_changed_callback(sender=None, app_data=None, user_data=Non
     update_comm_fields_visibility(selected)
     if selected != "wifi":
         on_refresh_ports_callback()
+
+
+def on_tx_mode_changed_callback(sender=None, app_data=None, user_data=None) -> None:
+    """Obsługuje przełączenie trybu transmisji ('buffer' / 'stream')."""
+    selected = (
+        app_data
+        if app_data is not None
+        else (dpg.get_value("prof_tx_mode") if dpg.does_item_exist("prof_tx_mode") else "buffer")
+    )
+    if _app_state is not None:
+        _app_state.active_profile.tx_mode = selected
+        update_comm_fields_visibility(_app_state.active_profile.comm_interface, selected)
 
 
 def on_refresh_ports_callback(sender=None, app_data=None, user_data=None) -> None:
@@ -336,7 +351,7 @@ def send_gcode_to_plotter_callback(sender=None, app_data=None, user_data=None) -
         dpg.configure_item("BtnSendGCode", enabled=False)
 
     _app_state.hardware_worker = threading.Thread(
-        target=communication_worker.upload_gcode_worker,
+        target=communication_worker.send_gcode_worker,
         args=(gcode_text, prof_snapshot, _app_state.hardware_stop_event),
         daemon=True,
     )

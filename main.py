@@ -41,6 +41,7 @@ def main() -> None:
         "on_refresh_ports": app_controller.on_refresh_ports_callback,
         "on_send_gcode": app_controller.send_gcode_to_plotter_callback,
         "on_stop_gcode": app_controller.stop_plotter_transmission_callback,
+        "on_tx_mode_changed": app_controller.on_tx_mode_changed_callback,
     }
 
     image_manager.setup_image_system(resize_callback=layout_manager.resize_handler)

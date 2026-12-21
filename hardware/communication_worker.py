@@ -8,6 +8,26 @@ from hardware.transports import BaseTransport, create_transport_from_profile
 # Kolejka statusów dla GUI: (postęp_0_1: float, komunikat: str, czy_aktywne: bool)
 telemetry_queue: queue.Queue[tuple[float, str, bool]] = queue.Queue()
 
+def _drain_grbl_banner(transport: BaseTransport, stop_event: threading.Event) -> None:
+    """Budzi interpreter GRBL i opróżnia baner powitalny ze strumienia wejściowego."""
+    transport.write_bytes(b"\r\n\r\n")
+    deadline = time.monotonic() + 1.5
+    while time.monotonic() < deadline:
+        if stop_event.is_set():
+            raise InterruptedError("Anulowano łączenie ze sterownikiem.")
+        if not transport.read_line(timeout_s=0.3):
+            break
+
+
+def _prepare_stream_lines(raw_gcode: str) -> list[str]:
+    """Usuwa komentarze ('; ...') oraz puste wiersze przed strumieniowaniem GRBL."""
+    lines: list[str] = []
+    for raw_line in raw_gcode.splitlines():
+        code = raw_line.split(";", 1)[0].strip()
+        if code:
+            lines.append(code)
+    return lines
+
 
 def _wait_for_protocol_line(
     transport: BaseTransport,
@@ -132,16 +152,95 @@ def upload_gcode_worker(
             transport.disconnect()
 
 
-def send_emergency_stop(profile: PlotterProfile) -> None:
-    """Wysyła priorytetową komendę 'stop' (xQueueSendToFront w ESP32)."""
+def stream_gcode_worker(
+    raw_gcode: str,
+    profile: PlotterProfile,
+    stop_event: threading.Event,
+) -> None:
+    """Strumieniuje G-code linia-po-linii z potwierdzaniem 'ok' (Simple Call-Response)."""
+    commands = _prepare_stream_lines(raw_gcode)
+    total = len(commands)
+    if total == 0:
+        telemetry_queue.put((0.0, "Błąd: Brak instrukcji G-code do wysłania.", False))
+        return
+
     transport: BaseTransport | None = None
     try:
+        telemetry_queue.put((0.0, f"Łączenie ({profile.comm_interface.upper()} / STREAM)...", True))
         transport = create_transport_from_profile(profile)
         transport.connect()
-        transport.write_line("stop")
-        telemetry_queue.put((0.0, "Wysłano komendę STOP do plotera.", False))
+        _drain_grbl_banner(transport, stop_event)
+
+        for idx, cmd in enumerate(commands, start=1):
+            if stop_event.is_set():
+                transport.write_bytes(b"!\x18")
+                telemetry_queue.put(((idx - 1) / total, "ZATRZYMANO AWARYJNIE (GRBL ! + Ctrl-X).", False))
+                return
+
+            transport.write_line(cmd)
+            reply_deadline = time.monotonic() + 15.0
+            ack_received = False
+
+            while not ack_received:
+                if stop_event.is_set():
+                    transport.write_bytes(b"!\x18")
+                    telemetry_queue.put(((idx - 1) / total, "ZATRZYMANO AWARYJNIE (GRBL ! + Ctrl-X).", False))
+                    return
+                if time.monotonic() >= reply_deadline:
+                    raise TimeoutError(f"Brak potwierdzenia 'ok' dla linii {idx}: '{cmd}'")
+
+                reply = transport.read_line(timeout_s=0.25)
+                if not reply:
+                    continue
+                lower = reply.lower()
+                if lower == "ok":
+                    ack_received = True
+                elif lower.startswith(("error:", "alarm:")):
+                    raise RuntimeError(f"Błąd sterownika GRBL ({reply}) przy linii {idx}: '{cmd}'")
+
+            if idx == 1 or idx % 5 == 0 or idx == total:
+                telemetry_queue.put((idx / total, f"Strumieniowanie: {idx}/{total} ({cmd})", True))
+
+        telemetry_queue.put((1.0, f"Zakończono kreślenie ({total} instrukcji).", False))
+
+    except InterruptedError as exc:
+        telemetry_queue.put((0.0, str(exc), False))
     except Exception as exc:
-        telemetry_queue.put((0.0, f"Błąd wysyłania STOP: {exc}", False))
+        telemetry_queue.put((0.0, f"Błąd strumieniowania: {exc}", False))
     finally:
         if transport is not None:
             transport.disconnect()
+
+
+def send_gcode_worker(
+    raw_gcode: str,
+    profile: PlotterProfile,
+    stop_event: threading.Event,
+) -> None:
+    """Dyspozytor wybierający strategię transmisji na podstawie profilu maszyny."""
+    match profile.tx_mode:
+        case "stream":
+            stream_gcode_worker(raw_gcode, profile, stop_event)
+        case "buffer":
+            upload_gcode_worker(raw_gcode, profile, stop_event)
+        case _:
+            telemetry_queue.put((0.0, f"Nieobsługiwany tryb transmisji: '{profile.tx_mode}'.", False))
+
+
+def send_emergency_stop(profile: PlotterProfile) -> None:
+    """Wysyła zatrzymanie awaryjne właściwe dla aktywnego trybu transmisji."""
+    if profile.tx_mode == "stream":
+        transport: BaseTransport | None = None
+        try:
+            transport = create_transport_from_profile(profile)
+            transport.connect()
+            transport.write_bytes(b"!\x18")
+            telemetry_queue.put((0.0, "Wysłano zatrzymanie awaryjne GRBL (! + Ctrl-X).", False))
+        except Exception as exc:
+            telemetry_queue.put((0.0, f"Błąd wysyłania STOP (GRBL): {exc}", False))
+        finally:
+            if transport is not None:
+                transport.disconnect()
+        return
+
+    send_control_command(profile, "stop", expected_prefix=None, verify_window_s=0.4)

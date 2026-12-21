@@ -243,6 +243,16 @@ def build_plotter_drawer(
             is_wifi = prof.comm_interface == "wifi"
             detected_ports = list_available_serial_ports()
             default_port = prof.serial_port if prof.serial_port in detected_ports else (detected_ports[0] if detected_ports else "")
+            is_buffer = prof.tx_mode == "buffer"
+
+            dpg.add_combo(
+                label="Tryb transmisji",
+                tag="prof_tx_mode",
+                items=["buffer", "stream"],
+                default_value=prof.tx_mode,
+                width=130,
+                callback=callbacks.get("on_tx_mode_changed"),
+            )
 
             dpg.add_combo(
                 label="Medium",
@@ -292,17 +302,18 @@ def build_plotter_drawer(
                     width=130,
                 )
 
-            dpg.add_checkbox(
-                label="Uruchom po wgraniu",
-                tag="prof_auto_start_after_upload",
-                default_value=prof.auto_start_after_upload,
-            )
-            dpg.add_input_text(
-                label="Komenda startu",
-                tag="prof_start_command",
-                default_value=prof.start_command,
-                width=130,
-            )
+            with dpg.group(tag="PlotterBufferGroup", show=is_buffer):
+                    dpg.add_checkbox(
+                        label="Uruchom po wgraniu",
+                        tag="prof_auto_start_after_upload",
+                        default_value=prof.auto_start_after_upload,
+                    )
+                    dpg.add_input_text(
+                        label="Komenda startu",
+                        tag="prof_start_command",
+                        default_value=prof.start_command,
+                        width=130,
+                    )
 
             dpg.add_spacer(height=5)
             dpg.add_progress_bar(

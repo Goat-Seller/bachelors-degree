@@ -91,6 +91,7 @@ class PlotterProfile:
     wifi_port: int = 5000               # Stały TCP_PORT = 5000 w CommunicationManager.cpp
     start_command: str = "GCODE_RUN"
     auto_start_after_upload: bool = True
+    tx_mode: str = "buffer"
 
     def __post_init__(self) -> None:
         self.name = self.name.strip() or "Bez nazwy"
@@ -105,6 +106,9 @@ class PlotterProfile:
         self.comm_interface = (self.comm_interface or "wifi").strip().lower()
         self.baud_rate = int(self.baud_rate)
         self.wifi_port = max(1, min(65535, int(self.wifi_port)))
+        self.tx_mode = (self.tx_mode or "buffer").strip().lower()
+        if self.tx_mode not in ("buffer", "stream"):
+            self.tx_mode = "buffer"
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
