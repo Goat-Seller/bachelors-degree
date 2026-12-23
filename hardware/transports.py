@@ -68,13 +68,10 @@ class SerialTransport(BaseTransport):
     def write_bytes(self, data: bytes) -> None:
         if self._conn is None or not self._conn.is_open:
             raise ConnectionError("Port szeregowy jest zamknięty.")
-        # Wysyłanie porcjami 256 B (zgodnie z budget = 256 w readUsbCommands)
         chunk_size = 256
         for offset in range(0, len(data), chunk_size):
             self._conn.write(data[offset : offset + chunk_size])
             self._conn.flush()
-            if len(data) > chunk_size:
-                time.sleep(0.005)
 
     def read_line(self, timeout_s: float = 2.0) -> str:
         if self._conn is None or not self._conn.is_open:
@@ -90,12 +87,19 @@ class SerialTransport(BaseTransport):
 class WifiSocketTransport(BaseTransport):
     """Obsługa połączeń Wi-Fi TCP z serwerem CommunicationManager (port 5000)."""
 
-    def __init__(self, host: str, port: int = 5000, connect_timeout_s: float = 4.0) -> None:
+    def __init__(
+        self,
+        host: str,
+        port: int = 5000,
+        connect_timeout_s: float = 4.0,
+        write_timeout_s: float = 5.0,
+    ) -> None:
         if not host:
             raise ValueError("Nie podano adresu IP sterownika ESP32.")
         self.host = host.strip()
         self.port = int(port)
         self.connect_timeout_s = connect_timeout_s
+        self.write_timeout_s = write_timeout_s
         self._sock: socket.socket | None = None
         self._rx_buffer = bytearray()
 
@@ -104,27 +108,15 @@ class WifiSocketTransport(BaseTransport):
         sock.settimeout(self.connect_timeout_s)
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         sock.connect((self.host, self.port))
-        sock.settimeout(0.1)
+        sock.settimeout(self.write_timeout_s)
         self._sock = sock
         self._rx_buffer.clear()
-
-    def disconnect(self) -> None:
-        if self._sock is not None:
-            try:
-                self._sock.close()
-            finally:
-                self._sock = None
-                self._rx_buffer.clear()
 
     def write_bytes(self, data: bytes) -> None:
         if self._sock is None:
             raise ConnectionError("Gniazdo TCP/IP jest zamknięte.")
-        # Porcjowanie po 1024 B dopasowane do budget = 128 B / 2 ms w tcpTask
-        chunk_size = 1024
-        for offset in range(0, len(data), chunk_size):
-            self._sock.sendall(data[offset : offset + chunk_size])
-            if len(data) > chunk_size:
-                time.sleep(0.015)
+        self._sock.settimeout(self.write_timeout_s)
+        self._sock.sendall(data)
 
     def read_line(self, timeout_s: float = 2.0) -> str:
         if self._sock is None:
@@ -136,6 +128,7 @@ class WifiSocketTransport(BaseTransport):
                 line_bytes = bytes(self._rx_buffer[:nl_idx])
                 del self._rx_buffer[: nl_idx + 1]
                 return line_bytes.decode("utf-8", errors="ignore").strip()
+            self._sock.settimeout(max(0.02, min(0.1, deadline - time.monotonic())))
             try:
                 chunk = self._sock.recv(512)
                 if not chunk:

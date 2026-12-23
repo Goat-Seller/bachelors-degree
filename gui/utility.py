@@ -41,7 +41,7 @@ def update_combo_items(combo_tag: str, items: list[str], selected_value: str | N
 
 def clear_queue(target_queue: queue.Queue) -> None:
     """Nieblokująco usuwa wszystkie zaległe elementy z kolejki międzywątkowej."""
-    while not target_queue.empty():
+    while True:
         try:
             target_queue.get_nowait()
         except queue.Empty:
@@ -51,7 +51,7 @@ def clear_queue(target_queue: queue.Queue) -> None:
 def drain_queue_to_texture(target_queue: queue.Queue, texture_tag: str) -> None:
     """Opróżnia kolejkę i przesyła wyłącznie najnowszą klatkę do tekstury DPG."""
     latest_data = None
-    while not target_queue.empty():
+    while True:
         try:
             _, _, latest_data = target_queue.get_nowait()
         except queue.Empty:

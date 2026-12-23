@@ -8,6 +8,25 @@ from hardware.transports import BaseTransport, create_transport_from_profile
 # Kolejka statusów dla GUI: (postęp_0_1: float, komunikat: str, czy_aktywne: bool)
 telemetry_queue: queue.Queue[tuple[float, str, bool]] = queue.Queue()
 
+MAX_COMMAND_BYTES = 111
+
+FIRMWARE_ERRORS: dict[str, str] = {
+    "ERR COMMAND TOO LONG": "Komenda przekroczyła bufor 111 znaków w ESP32.",
+    "ERR GCODE SIZE": "Nieprawidłowy rozmiar pliku w GCODE_UPLOAD.",
+    "ERR GCODE BUSY": "Ploter jest zajęty innym transferem G-code.",
+    "ERR GCODE OPEN": "Sterownik nie zdołał otworzyć pliku w pamięci GCodeStorage.",
+    "ERR GCODE WRITE": "Błąd zapisu bajtu do pamięci plotera.",
+    "ERR GCODE STORE": "Błąd finalizacji zapisu pliku w pamięci ESP32.",
+    "ERR GCODE HOME": "Ploter nie zakończył bazowania (homingu).",
+    "ERR GCODE RUN": "Sterownik odrzucił uruchomienie programu.",
+    "ERR HOME BUSY": "Procedura bazowania jest już aktywna.",
+}
+
+def _raise_firmware_error(line: str) -> None:
+    detail = FIRMWARE_ERRORS.get(line, f"Błąd sterownika plotera: {line}")
+    raise RuntimeError(f"{detail} [{line}]")
+
+
 def _drain_grbl_banner(transport: BaseTransport, stop_event: threading.Event) -> None:
     """Budzi interpreter GRBL i opróżnia baner powitalny ze strumienia wejściowego."""
     transport.write_bytes(b"\r\n\r\n")
@@ -31,35 +50,130 @@ def _prepare_stream_lines(raw_gcode: str) -> list[str]:
 
 def _wait_for_protocol_line(
     transport: BaseTransport,
-    expected_prefixes: tuple[str, ...],
+    expected_prefixes: tuple[str, ...] | None,
     timeout_s: float = 5.0,
     ignore_unmatched: bool = False,
+    stop_event: threading.Event | None = None,
 ) -> str:
-    """
-    Odczytuje kolejne linie ze sterownika, automatycznie pomijając ramki pozycji
-    'POS X Y' (wysyłane co 20 ms przez main.cpp) oraz komunikaty powitalne.
-    """
+    """Odczytuje odpowiedzi ze sterownika, pomijając 'POS ...' i 'TCP CONNECTED'."""
     deadline = time.monotonic() + timeout_s
+    last_line = ""
     while time.monotonic() < deadline:
-        remaining = max(0.1, deadline - time.monotonic())
-        line = transport.read_line(timeout_s=remaining)
-        if not line:
-            continue
+        if stop_event is not None and stop_event.is_set():
+            raise InterruptedError("Operacja przerwana przez użytkownika.")
 
-        # Ignorujemy asynchroniczną telemetrię pozycji oraz baner startowy TCP
-        if line.startswith("POS ") or line == "TCP CONNECTED":
+        slice_s = max(0.05, min(0.2, deadline - time.monotonic()))
+        line = transport.read_line(timeout_s=slice_s)
+        if not line or line.startswith("POS ") or line == "TCP CONNECTED":
             continue
-
         if line.startswith("ERR "):
-            raise RuntimeError(f"Błąd sterownika plotera: {line}")
+            _raise_firmware_error(line)
 
-        if any(line.startswith(prefix) for prefix in expected_prefixes):
-            return line
+        last_line = line
+        if expected_prefixes is not None:
+            if any(line.startswith(prefix) for prefix in expected_prefixes):
+                return line
+            if not ignore_unmatched:
+                raise RuntimeError(f"Nieoczekiwana odpowiedź sterownika: '{line}'")
 
-        if not ignore_unmatched:
-            raise RuntimeError(f"Nieoczekiwana odpowiedź sterownika: '{line}'")
-
+    if expected_prefixes is None:
+        return last_line
     raise TimeoutError(f"Przekroczono czas oczekiwania na odpowiedź: {expected_prefixes}")
+
+
+def _perform_handshake(
+    transport: BaseTransport,
+    profile: PlotterProfile,
+    stop_event: threading.Event,
+) -> None:
+    """Handshake PING -> PONG (na USB ponawia przez 15 s z uwagi na reset DTR)."""
+    is_usb = profile.comm_interface == "usb"
+    total_timeout_s = 15.0 if is_usb else 4.0
+    deadline = time.monotonic() + total_timeout_s
+
+    while time.monotonic() < deadline:
+        if stop_event.is_set():
+            raise InterruptedError("Anulowano łączenie ze sterownikiem.")
+
+        transport.write_line("PING")
+        attempt_timeout = min(1.2 if is_usb else 3.5, max(0.2, deadline - time.monotonic()))
+        try:
+            _wait_for_protocol_line(
+                transport,
+                expected_prefixes=("PONG",),
+                timeout_s=attempt_timeout,
+                ignore_unmatched=(profile.comm_interface != "wifi"),
+                stop_event=stop_event,
+            )
+            return
+        except TimeoutError:
+            continue
+
+    raise TimeoutError(
+        f"Brak odpowiedzi PONG w ciągu {total_timeout_s:.0f} s ({profile.comm_interface.upper()})."
+    )
+
+
+def send_control_command(
+    profile: PlotterProfile,
+    command: str,
+    expected_prefix: str | None = None,
+    verify_window_s: float = 1.0,
+    ignore_unmatched: bool = False,
+    stop_event: threading.Event | None = None,
+) -> None:
+    """Wysyła pojedynczą komendę sterującą ('GCODE_RUN', 'home', 'stop', '$H')."""
+    cmd = command.strip()
+    if not cmd or len(cmd.encode("utf-8")) > MAX_COMMAND_BYTES:
+        telemetry_queue.put((0.0, f"Nieprawidłowa komenda: '{cmd}'.", False))
+        return
+
+    transport: BaseTransport | None = None
+    final_msg = f"Wysłano komendę: {cmd}"
+    try:
+        telemetry_queue.put((0.0, f"Wysyłanie '{cmd}' ({profile.comm_interface.upper()})...", True))
+        transport = create_transport_from_profile(profile)
+        transport.connect()
+
+        if profile.tx_mode == "stream":
+            _drain_grbl_banner(transport, stop_event or threading.Event())
+            transport.write_line(cmd)
+            deadline = time.monotonic() + max(verify_window_s, 10.0)
+            while time.monotonic() < deadline:
+                if stop_event is not None and stop_event.is_set():
+                    transport.write_bytes(b"!\x18")
+                    raise InterruptedError("Przerwano komendę (GRBL ! + Ctrl-X).")
+                reply = transport.read_line(timeout_s=0.2)
+                if not reply:
+                    continue
+                low = reply.lower()
+                if low == "ok":
+                    final_msg = f"Wykonano: {cmd}"
+                    return
+                if low.startswith(("error:", "alarm:")):
+                    raise RuntimeError(f"Błąd GRBL: {reply}")
+            raise TimeoutError(f"Brak odpowiedzi 'ok' dla '{cmd}'.")
+
+        transport.write_line(cmd)
+        expected = (expected_prefix,) if expected_prefix else None
+        reply = _wait_for_protocol_line(
+            transport,
+            expected_prefixes=expected,
+            timeout_s=verify_window_s,
+            ignore_unmatched=ignore_unmatched,
+            stop_event=stop_event,
+        )
+        if reply:
+            final_msg = f"Sterownik ({cmd}): {reply}"
+
+    except InterruptedError as exc:
+        final_msg = str(exc)
+    except Exception as exc:
+        final_msg = f"Błąd komendy '{cmd}': {exc}"
+    finally:
+        if transport is not None:
+            transport.disconnect()
+        telemetry_queue.put((0.0, final_msg, False))
 
 
 def upload_gcode_worker(
@@ -67,89 +181,82 @@ def upload_gcode_worker(
     profile: PlotterProfile,
     stop_event: threading.Event,
 ) -> None:
-    """
-    Wątek roboczy realizujący protokół komunikacji z ESP32:
-    1. Handshake: PING -> PONG
-    2. Żądanie zapisu: GCODE_UPLOAD <size> -> GCODE READY <size>
-    3. Transfer surowych bajtów -> GCODE STORED
-    4. Opcjonalne uruchomienie wykonania programu
-    """
-    # Normalizacja końców linii do LF (\n) i obliczenie dokładnego rozmiaru w bajtach
-    normalized_gcode = "\n".join(line.strip() for line in raw_gcode.splitlines() if line.strip()) + "\n"
-    payload = normalized_gcode.encode("utf-8")
-    payload_size = len(payload)
-
-    if payload_size <= 1:
+    """Wysyła G-code do pamięci ESP32 (GCODE_UPLOAD) bez automatycznego uruchamiania."""
+    commands = _prepare_stream_lines(raw_gcode)
+    if not commands:
         telemetry_queue.put((0.0, "Błąd: Wygenerowany G-code jest pusty.", False))
         return
 
+    payload = ("\n".join(commands) + "\n").encode("utf-8")
+    payload_size = len(payload)
+    upload_cmd = f"GCODE_UPLOAD {payload_size}"
+    if len(upload_cmd.encode("utf-8")) > MAX_COMMAND_BYTES:
+        telemetry_queue.put((0.0, "Błąd: Komenda GCODE_UPLOAD przekracza limit 111 bajtów.", False))
+        return
+
     transport: BaseTransport | None = None
+    final_msg = "Zakończono operację."
     try:
         telemetry_queue.put((0.05, f"Łączenie przez {profile.comm_interface.upper()}...", True))
         transport = create_transport_from_profile(profile)
         transport.connect()
 
-        # 1. Handshake PING -> PONG (z odrzuceniem ewentualnych logów startowych UART)
         telemetry_queue.put((0.15, "Handshake ze sterownikiem (PING)...", True))
-        transport.write_line("PING")
-        _wait_for_protocol_line(
-            transport,
-            expected_prefixes=("PONG",),
-            timeout_s=4.0,
-            ignore_unmatched=(profile.comm_interface != "wifi"),
-        )
+        _perform_handshake(transport, profile, stop_event)
 
-        if stop_event.is_set():
-            transport.write_line("stop")
-            telemetry_queue.put((0.0, "Przerwano przed wysłaniem pliku.", False))
-            return
-
-        # 2. Inicjacja transferu pliku GCODE_UPLOAD <size>
-        telemetry_queue.put((0.25, f"Inicjacja transferu ({payload_size} B)...", True))
-        transport.write_line(f"GCODE_UPLOAD {payload_size}")
+        expected_ready = f"GCODE READY {payload_size}"
+        telemetry_queue.put((0.25, f"Rezerwacja pamięci ({payload_size} B)...", True))
+        transport.write_line(upload_cmd)
         ready_reply = _wait_for_protocol_line(
             transport,
-            expected_prefixes=(f"GCODE READY {payload_size}", "GCODE READY"),
+            expected_prefixes=(expected_ready,),
             timeout_s=5.0,
+            stop_event=stop_event,
         )
-        if not ready_reply.startswith("GCODE READY"):
-            raise RuntimeError(f"Sterownik odrzucił żądanie uploadu: {ready_reply}")
+        if ready_reply != expected_ready:
+            raise RuntimeError(f"Niezgodna odpowiedź uploadu: '{ready_reply}'.")
 
-        # 3. Wysyłka dokładnej liczby bajtów (processUploadByte w ESP32)
-        telemetry_queue.put((0.40, f"Wysyłanie G-code ({payload_size} B)...", True))
-        chunk_size = 1024 if profile.comm_interface == "wifi" else 256
+        is_wifi = profile.comm_interface == "wifi"
+        chunk_size = 1024 if is_wifi else 256
+        pace_s = 0.015 if is_wifi else 0.005
         sent = 0
+        last_report_ts = 0.0
+
         while sent < payload_size:
             if stop_event.is_set():
-                # Zerwanie połączenia podczas uploadu wywołuje abortUpload() w resetConnection()
-                telemetry_queue.put((0.0, "Anulowano transfer G-code.", False))
+                final_msg = "Anulowano transfer pliku G-code."
                 return
+
             chunk = payload[sent : sent + chunk_size]
             transport.write_bytes(chunk)
             sent += len(chunk)
-            progress = 0.40 + 0.45 * (sent / payload_size)
-            telemetry_queue.put((progress, f"Przesyłanie: {sent}/{payload_size} B", True))
 
-        # 4. Oczekiwanie na potwierdzenie zapisu w pamięci flash ESP32
-        telemetry_queue.put((0.90, "Zapisywanie programu w pamięci plotera...", True))
+            now = time.monotonic()
+            if sent == payload_size or (now - last_report_ts) >= 0.05:
+                last_report_ts = now
+                progress = 0.25 + 0.60 * (sent / payload_size)
+                telemetry_queue.put((progress, f"Przesyłanie: {sent}/{payload_size} B", True))
+
+            if sent < payload_size:
+                time.sleep(pace_s)
+
+        telemetry_queue.put((0.90, "Zapisywanie programu w pamięci ESP32...", True))
         _wait_for_protocol_line(
             transport,
             expected_prefixes=("GCODE STORED",),
-            timeout_s=8.0,
+            timeout_s=10.0,
+            stop_event=stop_event,
         )
+        final_msg = f"Zapisano ({payload_size} B) w pamięci plotera. Gotowy do uruchomienia."
 
-        # 5. Opcjonalny start kreślenia
-        if profile.auto_start_after_upload and profile.start_command.strip():
-            transport.write_line(profile.start_command.strip())
-            telemetry_queue.put((1.0, f"Wgrano ({payload_size} B) i uruchomiono kreślenie.", False))
-        else:
-            telemetry_queue.put((1.0, f"Zapisano w pamięci plotera ({payload_size} B).", False))
-
+    except InterruptedError as exc:
+        final_msg = str(exc)
     except Exception as exc:
-        telemetry_queue.put((0.0, f"Błąd komunikacji: {exc}", False))
+        final_msg = f"Błąd komunikacji: {exc}"
     finally:
         if transport is not None:
             transport.disconnect()
+        telemetry_queue.put((0.0, final_msg, False))
 
 
 def stream_gcode_worker(
@@ -174,7 +281,7 @@ def stream_gcode_worker(
         for idx, cmd in enumerate(commands, start=1):
             if stop_event.is_set():
                 transport.write_bytes(b"!\x18")
-                telemetry_queue.put(((idx - 1) / total, "ZATRZYMANO AWARYJNIE (GRBL ! + Ctrl-X).", False))
+                telemetry_queue.put((0.0, "ZATRZYMANO AWARYJNIE (GRBL ! + Ctrl-X).", False))
                 return
 
             transport.write_line(cmd)
@@ -184,7 +291,7 @@ def stream_gcode_worker(
             while not ack_received:
                 if stop_event.is_set():
                     transport.write_bytes(b"!\x18")
-                    telemetry_queue.put(((idx - 1) / total, "ZATRZYMANO AWARYJNIE (GRBL ! + Ctrl-X).", False))
+                    telemetry_queue.put((0.0, "ZATRZYMANO AWARYJNIE (GRBL ! + Ctrl-X).", False))
                     return
                 if time.monotonic() >= reply_deadline:
                     raise TimeoutError(f"Brak potwierdzenia 'ok' dla linii {idx}: '{cmd}'")
@@ -231,16 +338,24 @@ def send_emergency_stop(profile: PlotterProfile) -> None:
     """Wysyła zatrzymanie awaryjne właściwe dla aktywnego trybu transmisji."""
     if profile.tx_mode == "stream":
         transport: BaseTransport | None = None
+        final_msg = "Wysłano zatrzymanie awaryjne GRBL (! + Ctrl-X)."
         try:
             transport = create_transport_from_profile(profile)
             transport.connect()
             transport.write_bytes(b"!\x18")
-            telemetry_queue.put((0.0, "Wysłano zatrzymanie awaryjne GRBL (! + Ctrl-X).", False))
         except Exception as exc:
-            telemetry_queue.put((0.0, f"Błąd wysyłania STOP (GRBL): {exc}", False))
+            final_msg = f"Błąd wysyłania STOP (GRBL): {exc}"
         finally:
             if transport is not None:
                 transport.disconnect()
+            telemetry_queue.put((0.0, final_msg, False))
         return
 
-    send_control_command(profile, "stop", expected_prefix=None, verify_window_s=0.4)
+    # PlotterController::stop() wysyła najpierw 'GCODE RUN STOPPED', potem 'ALL STOPPED'
+    send_control_command(
+        profile,
+        "stop",
+        expected_prefix="ALL STOPPED",
+        verify_window_s=1.5,
+        ignore_unmatched=True,
+    )

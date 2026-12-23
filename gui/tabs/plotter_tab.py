@@ -4,6 +4,7 @@ from gui import layout_manager
 from core.profile_manager import ProfileManager
 from hardware.transports import list_available_serial_ports
 
+OUTDATED_MODAL_SIZE: tuple[int, int] = (470, 225)
 
 def build_plotter_tab(state: AppState) -> None:
     """Buduje Zakładkę 2: dwa pełnowymiarowe okna (G-code + symulacja) z ikoną menu w nagłówku."""
@@ -32,7 +33,7 @@ def build_plotter_tab(state: AppState) -> None:
                     tag="GCodeOutput",
                     multiline=True,
                     readonly=True,
-                    default_value="; Wczytaj obraz w Zakładce 1, a następnie kliknij 'Generuj G-code i symuluj'.",
+                    default_value="; Wczytaj obraz w Zakładce 1, a następnie kliknij 'Generuj G-code'.",
                     width=-1,
                     height=-1,
                 )
@@ -223,11 +224,19 @@ def build_plotter_drawer(
                 default_value=prof.merge_micro_gaps,
             )
             dpg.add_spacer(height=5)
-            dpg.add_button(
-                label="Generuj G-code i symuluj",
-                width=-1,
-                callback=callbacks["on_generate_gcode"],
-            )
+            with dpg.group(horizontal=True):
+                dpg.add_button(
+                    label="Generuj G-code",
+                    tag="BtnGenerateGCode",
+                    width=150,
+                    callback=callbacks.get("on_generate_gcode"),
+                )
+                dpg.add_button(
+                    label="Symuluj",
+                    tag="BtnSimulateGCode",
+                    width=150,
+                    callback=callbacks.get("on_simulate_gcode"),
+                )
             dpg.add_button(
                 label="Zapisz plik .gcode",
                 width=-1,
@@ -303,17 +312,13 @@ def build_plotter_drawer(
                 )
 
             with dpg.group(tag="PlotterBufferGroup", show=is_buffer):
-                    dpg.add_checkbox(
-                        label="Uruchom po wgraniu",
-                        tag="prof_auto_start_after_upload",
-                        default_value=prof.auto_start_after_upload,
-                    )
                     dpg.add_input_text(
                         label="Komenda startu",
                         tag="prof_start_command",
                         default_value=prof.start_command,
                         width=130,
                     )
+            build_outdated_gcode_modal(callbacks)
 
             dpg.add_spacer(height=5)
             dpg.add_progress_bar(
@@ -331,14 +336,68 @@ def build_plotter_drawer(
             dpg.add_spacer(height=4)
             with dpg.group(horizontal=True):
                 dpg.add_button(
-                    label="Wyślij G-code",
+                    label="Wyślij",
                     tag="BtnSendGCode",
-                    width=195,
+                    width=98,
                     callback=callbacks.get("on_send_gcode"),
+                )
+                dpg.add_button(
+                    label="Uruchom",
+                    tag="BtnRunGCode",
+                    width=98,
+                    callback=callbacks.get("on_run_gcode"),
                 )
                 dpg.add_button(
                     label="STOP",
                     tag="BtnStopGCode",
-                    width=105,
+                    width=98,
                     callback=callbacks.get("on_stop_gcode"),
                 )
+            dpg.add_button(
+                label="Home (Bazowanie)",
+                tag="BtnHomePlotter",
+                width=-1,
+                callback=callbacks.get("on_home_plotter"),
+            )
+
+def build_outdated_gcode_modal(callbacks: dict) -> None:
+    """Buduje okno modalne wymagające potwierdzenia przed zapisem/wysłaniem nieaktualnego G-code."""
+    with dpg.window(
+        label="Uwaga: nieaktualny G-code",
+        tag="OutdatedGCodeModal",
+        modal=True,
+        show=False,
+        no_resize=True,
+        no_collapse=True,
+        width=OUTDATED_MODAL_SIZE[0],
+        height=OUTDATED_MODAL_SIZE[1],
+        on_close=callbacks.get("on_outdated_cancel"),
+    ):
+        dpg.add_text(
+            "",
+            tag="OutdatedGCodeModalText",
+            wrap=440,
+            color=(255, 205, 95),
+        )
+        dpg.add_spacer(height=14)
+        dpg.add_separator()
+        dpg.add_spacer(height=8)
+        with dpg.group(horizontal=True):
+            dpg.add_button(
+                label="Generuj ponownie",
+                tag="BtnOutdatedRegenerate",
+                width=165,
+                callback=callbacks.get("on_outdated_regenerate"),
+            )
+            dpg.add_button(
+                label="Zapisz mimo to",
+                tag="BtnOutdatedConfirm",
+                width=145,
+                callback=callbacks.get("on_outdated_confirm"),
+            )
+            dpg.add_button(
+                label="Anuluj",
+                tag="BtnOutdatedCancel",
+                width=105,
+                callback=callbacks.get("on_outdated_cancel"),
+            )

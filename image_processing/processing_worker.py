@@ -7,67 +7,67 @@ from core.models import ImageProcessingConfig, PlotterProfile, resolve_origin_an
 
 frame_queue = queue.Queue()
 
-def background_processing_worker(
-        image, 
-        gcode_queue=None, 
-        image_config: ImageProcessingConfig | None = None,
-        plotter_profile: PlotterProfile | None = None,):
-    """Pełny potok dla Zakładki 2: wizja -> RDP -> ATSP -> G-code -> symulacja."""
-    if image is None:
-        print("Worker error: No image provided.")
+def generate_gcode_only_worker(
+    image,
+    result_queue,
+    image_config: ImageProcessingConfig | None = None,
+    plotter_profile: PlotterProfile | None = None,
+    gcode_signature: tuple | None = None,
+) -> None:
+    """Generuje G-code i zwraca ścieżki pikselowe bez uruchamiania animacji symulatora."""
+    if image is None or result_queue is None:
         return
 
     cfg = image_config or ImageProcessingConfig()
     prof = plotter_profile or PlotterProfile()
 
-    current_image, simplified_paths = _vectorize_configured_image(image, cfg)
+    binary_mask, simplified_paths = _vectorize_configured_image(image, cfg)
+    if not simplified_paths:
+        result_queue.put({
+            "gcode": "",
+            "stats": {
+                "strokes": 0,
+                "gcode_lines": 0,
+                "draw_distance_mm": 0.0,
+                "travel_distance_mm": 0.0,
+                "estimated_time_sec": 0.0,
+            },
+            "paths_px": [],
+            "image_shape": binary_mask.shape,
+            "signature": gcode_signature,
+        })
+        return
 
-    h, w = current_image.shape[:2]
-    nx, ny = resolve_origin_anchor(prof.origin_mode, width=prof.workspace_width_mm, height=prof.workspace_height_mm)
+    h, w = binary_mask.shape[:2]
+    nx, ny = resolve_origin_anchor(
+        prof.origin_mode,
+        width=prof.workspace_width_mm,
+        height=prof.workspace_height_mm,
+    )
     start_pos_px = (nx * w, (1.0 - ny) * h)
 
-    unoptimized_g0 = optimization.calculate_pen_up_distance(simplified_paths, start_pos=start_pos_px)
     optimized_px_paths = optimization.optimize_trajectory(
         simplified_paths,
         start_pos=start_pos_px,
         use_two_opt=prof.use_two_opt,
     )
-    optimized_g0 = optimization.calculate_pen_up_distance(optimized_px_paths, start_pos=start_pos_px)
-
-    reduction = (1.0 - optimized_g0 / unoptimized_g0) * 100.0 if unoptimized_g0 > 0 else 0.0
-    print(f"G0 Pen-Up Distance: {unoptimized_g0:.1f} px -> {optimized_g0:.1f} px ({reduction:.1f}% reduction)")
-
-    vector_preview = vectorization.render_vector_preview(current_image.shape, optimized_px_paths)
-    _push_frame(vector_preview)
-
     optimized_mm_paths = gcode_generator.pixels_to_plotter_mm(
-        optimized_px_paths,
-        current_image.shape,
-        profile=prof,
+        optimized_px_paths, binary_mask.shape, profile=prof
     )
     if prof.merge_micro_gaps:
         optimized_mm_paths = optimization.merge_adjacent_paths(
-            optimized_mm_paths,
-            max_gap=prof.nib_width_mm,
+            optimized_mm_paths, max_gap=prof.nib_width_mm
         )
 
     gcode_text, stats = gcode_generator.generate_gcode(optimized_mm_paths, profile=prof)
-    print(
-        f"G-code ready ({prof.name}): {stats['strokes']} strokes | "
-        f"Draw: {stats['draw_distance_mm']:.1f} mm | "
-        f"Travel: {stats['travel_distance_mm']:.1f} mm | "
-        f"Est. time: {stats['estimated_time_sec']:.1f} s"
-    )
+    result_queue.put({
+        "gcode": gcode_text,
+        "stats": stats,
+        "paths_px": optimized_px_paths,
+        "image_shape": binary_mask.shape,
+        "signature": gcode_signature,
+    })
 
-    if gcode_queue is not None:
-        gcode_queue.put((gcode_text, stats))
-
-    drawing_simulator.simulate_drawing_worker(
-        optimized_px_paths,
-        current_image.shape,
-        fps=30,
-        profile=prof,
-    )
 
 def _push_frame(gray_image) -> None:
     width, height, flat_float32_rgba = utility.format_to_dpg(gray_image)

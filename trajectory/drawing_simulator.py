@@ -1,4 +1,5 @@
 import time
+import threading
 import queue
 import cv2 as cv
 import numpy as np
@@ -71,7 +72,8 @@ def _prepare_workspace_canvas(
     if margin > 0.0:
         m_tl = (int(round(sheet_left + margin_px)), int(round(sheet_top + margin_px)))
         m_br = (int(round(sheet_right - margin_px)), int(round(sheet_bottom - margin_px)))
-        _draw_dashed_rect(canvas, m_tl, m_br, color=(90, 130, 165), dash_len=7)
+        if m_tl[0] < m_br[0] and m_tl[1] < m_br[1]:
+            _draw_dashed_rect(canvas, m_tl, m_br, color=(90, 130, 165), dash_len=7)
 
     # 3. Punkt bazowy (0, 0) zgodny z profilem
     nx, ny = resolve_origin_anchor(profile.origin_mode, width=work_w, height=work_h)
@@ -112,6 +114,7 @@ def simulate_drawing_worker(
     image_shape,
     fps: int = 30,
     profile: PlotterProfile | None = None,
+    stop_event: threading.Event | None = None,
 ) -> None:
     """
     Progressively renders ordered pen-up (G0) and pen-down (G1) paths onto a BGR
@@ -126,20 +129,21 @@ def simulate_drawing_worker(
 
     total_strokes = len(ordered_px_paths)
     batch_size = max(1, total_strokes // 320)
-    frame_delay = 1.0 / fps
+    frame_delay = 1.0 / max(1, fps)
 
     for idx, path in enumerate(ordered_px_paths):
+        if stop_event is not None and stop_event.is_set():
+            return
+        if len(path) < 2:
+            continue
+
         scaled_pts = np.empty_like(path, dtype=np.float64)
         scaled_pts[:, 0] = offset_x + path[:, 0] * img_scale
         scaled_pts[:, 1] = offset_y + path[:, 1] * img_scale
         pts = np.round(scaled_pts).astype(np.int32)
 
         entry_pt = tuple(pts[0])
-
-        # 1. Ruch jałowy G0 (ciemny czerwony)
         cv.line(canvas, current_pt, entry_pt, color=(50, 50, 190), thickness=1, lineType=cv.LINE_AA)
-
-        # 2. Ruch roboczy G1 (jasny zielony)
         cv.polylines(
             canvas,
             [pts.reshape((-1, 1, 2))],
@@ -148,16 +152,13 @@ def simulate_drawing_worker(
             thickness=1,
             lineType=cv.LINE_AA,
         )
-
         current_pt = tuple(pts[-1])
 
-        # 3. Wysłanie klatki animacji do kolejki DPG
         if (idx + 1) % batch_size == 0 or (idx + 1) == total_strokes:
             frame = canvas.copy()
             if (idx + 1) < total_strokes:
                 cv.circle(frame, current_pt, radius=4, color=(255, 255, 0), thickness=-1)
 
-            rgba = cv.cvtColor(frame, cv.COLOR_BGR2RGBA)
-            normalized = utility.normalization(rgba)
-            simulation_queue.put((w, h, normalized.ravel()))
+            _, _, flat_rgba = utility.cv_bgr_to_dpg_rgba(frame)
+            simulation_queue.put((w, h, flat_rgba))
             time.sleep(frame_delay)

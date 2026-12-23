@@ -68,7 +68,9 @@ def pixels_to_plotter_mm(
 
     mm_paths = []
     for path in paths:
-        pts = np.array(path, dtype=np.float64)
+        if len(path) < 2:
+            continue
+        pts = np.asarray(path, dtype=np.float64)
         x_mm = offset_x + pts[:, 0] * scale
         y_mm = offset_y + (img_h - pts[:, 1]) * scale
         mm_paths.append(np.column_stack((x_mm, y_mm)))
@@ -86,6 +88,7 @@ def generate_gcode(
     (bez komentarzy i pustych wierszy) zgodnie z parametrami profilu maszyny.
     """
     pen_up_cmd, pen_down_cmd, servo_dwell, travel_feed, draw_feed = _resolve_pen_actuation(profile)
+    is_buffer_mode = profile is not None and profile.tx_mode == "buffer"
 
     lines = [
         "G21",
@@ -111,7 +114,12 @@ def generate_gcode(
         lines.append(f"G0 X{start_pt[0]:.3f} Y{start_pt[1]:.3f} F{travel_feed}")
         lines.append(pen_down_cmd)
         if servo_dwell > 0.0:
-            lines.append(f"G4 P{servo_dwell:.2f}")
+            if is_buffer_mode:
+                dwell_ms = int(round(servo_dwell * 1000.0))
+                if dwell_ms > 0:
+                    lines.append(f"G4 P{dwell_ms}")
+            else:
+                lines.append(f"G4 P{servo_dwell:.2f}")
 
         lines.append(f"G1 X{pts[1][0]:.3f} Y{pts[1][1]:.3f} F{draw_feed}")
         draw_dist += float(np.linalg.norm(pts[1] - start_pt))
@@ -129,7 +137,8 @@ def generate_gcode(
         travel_dist += float(np.linalg.norm(current_pos))
         lines.append(f"G0 X0.000 Y0.000 F{travel_feed}")
 
-    lines.append("M2")
+    if not is_buffer_mode:
+        lines.append("M2")
 
     safe_draw_speed = max(1e-3, float(draw_feed) / 60.0)
     safe_travel_speed = max(1e-3, float(travel_feed) / 60.0)
